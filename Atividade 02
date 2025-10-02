@@ -1,0 +1,761 @@
+// TasksApp.kt - CÓDIGO COMPLETO E UNIFICADO
+
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewmodel.compose.viewModel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+
+// ===== MODELOS DE DADOS =====
+data class Task(
+    val id: Long,
+    val title: String,
+    val description: String,
+    val dueDate: String,
+    val dueTime: String,
+    val priority: Priority,
+    val isCompleted: Boolean,
+    val category: String
+)
+
+enum class Priority {
+    HIGH, MEDIUM, LOW
+}
+
+// ===== UI STATE =====
+sealed class UiState<out T> {
+    object Loading : UiState<Nothing>()
+    data class Success<T>(val data: T) : UiState<T>()
+    data class Error(val message: String) : UiState<Nothing>()
+}
+
+// ===== REPOSITÓRIO =====
+class TasksRepository {
+    private val fakeTasks = listOf(
+        Task(
+            id = 1,
+            title = "Reunião com a equipe de desenvolvimento",
+            description = "Discutir os próximos passos do projeto e alinhar prazos",
+            dueDate = "15 Out, 2023",
+            dueTime = "14:00",
+            priority = Priority.HIGH,
+            isCompleted = false,
+            category = "Trabalho"
+        ),
+        Task(
+            id = 2,
+            title = "Finalizar relatório trimestral",
+            description = "Consolidar dados de vendas e preparar apresentação",
+            dueDate = "10 Out, 2023",
+            dueTime = "09:00",
+            priority = Priority.MEDIUM,
+            isCompleted = true,
+            category = "Trabalho"
+        ),
+        Task(
+            id = 3,
+            title = "Revisar documentação do projeto",
+            description = "Atualizar documentação técnica conforme mudanças recentes",
+            dueDate = "18 Out, 2023",
+            dueTime = "16:00",
+            priority = Priority.LOW,
+            isCompleted = false,
+            category = "Documentação"
+        ),
+        Task(
+            id = 4,
+            title = "Preparar apresentação para stakeholders",
+            description = "Criar slides e ensaiar apresentação",
+            dueDate = "05 Out, 2023",
+            dueTime = "11:00",
+            priority = Priority.HIGH,
+            isCompleted = true,
+            category = "Apresentação"
+        ),
+        Task(
+            id = 5,
+            title = "Atualizar portfólio pessoal",
+            description = "Adicionar projetos recentes e melhorar design",
+            dueDate = "25 Out, 2023",
+            dueTime = "15:30",
+            priority = Priority.MEDIUM,
+            isCompleted = false,
+            category = "Pessoal"
+        )
+    )
+
+    suspend fun getTasks(): List<Task> {
+        // Simula delay de rede
+        delay(1500)
+        return fakeTasks
+    }
+}
+
+// ===== VIEWMODEL =====
+class TasksViewModel(private val repository: TasksRepository = TasksRepository()) : ViewModel() {
+
+    private val _uiState = MutableStateFlow<UiState<List<Task>>>(UiState.Loading)
+    val uiState: StateFlow<UiState<List<Task>>> = _uiState.asStateFlow()
+
+    private val _selectedFilter = MutableStateFlow("Todas")
+    val selectedFilter: StateFlow<String> = _selectedFilter.asStateFlow()
+
+    private val _searchQuery = MutableStateFlow("")
+    val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
+
+    init {
+        loadTasks()
+    }
+
+    private fun loadTasks() {
+        viewModelScope.launch {
+            _uiState.value = UiState.Loading
+            try {
+                val tasks = repository.getTasks()
+                _uiState.value = UiState.Success(tasks)
+            } catch (e: Exception) {
+                _uiState.value = UiState.Error("Erro ao carregar tarefas: ${e.message}")
+            }
+        }
+    }
+
+    fun retryLoading() {
+        loadTasks()
+    }
+
+    fun toggleTaskCompletion(taskId: Long) {
+        val currentState = _uiState.value
+        if (currentState is UiState.Success) {
+            val updatedTasks = currentState.data.map { task ->
+                if (task.id == taskId) {
+                    task.copy(isCompleted = !task.isCompleted)
+                } else {
+                    task
+                }
+            }
+            _uiState.value = UiState.Success(updatedTasks)
+        }
+    }
+
+    fun setFilter(filter: String) {
+        _selectedFilter.value = filter
+    }
+
+    fun setSearchQuery(query: String) {
+        _searchQuery.value = query
+    }
+
+    fun getFilteredTasks(): List<Task> {
+        val currentState = _uiState.value
+        if (currentState !is UiState.Success) return emptyList()
+
+        var filteredTasks = currentState.data
+
+        // Aplicar filtro de status
+        when (_selectedFilter.value) {
+            "Pendentes" -> filteredTasks = filteredTasks.filter { !it.isCompleted }
+            "Concluídas" -> filteredTasks = filteredTasks.filter { it.isCompleted }
+            "Alta Prioridade" -> filteredTasks = filteredTasks.filter { it.priority == Priority.HIGH }
+        }
+
+        // Aplicar busca
+        if (_searchQuery.value.isNotBlank()) {
+            filteredTasks = filteredTasks.filter { task ->
+                task.title.contains(_searchQuery.value, ignoreCase = true) ||
+                        task.description.contains(_searchQuery.value, ignoreCase = true) ||
+                        task.category.contains(_searchQuery.value, ignoreCase = true)
+            }
+        }
+
+        return filteredTasks
+    }
+
+    fun getTasksStats(): Map<String, Int> {
+        val currentState = _uiState.value
+        if (currentState !is UiState.Success) return emptyMap()
+
+        val tasks = currentState.data
+        return mapOf(
+            "total" to tasks.size,
+            "pending" to tasks.count { !it.isCompleted },
+            "completed" to tasks.count { it.isCompleted },
+            "highPriority" to tasks.count { it.priority == Priority.HIGH }
+        )
+    }
+}
+
+// ===== COMPONENTES DA UI =====
+
+@Composable
+fun TasksScreen(
+    viewModel: TasksViewModel = viewModel()
+) {
+    val uiState by viewModel.uiState.collectAsState()
+    val selectedFilter by viewModel.selectedFilter.collectAsState()
+    val searchQuery by viewModel.searchQuery.collectAsState()
+    val tasksStats by remember { derivedStateOf { viewModel.getTasksStats() } }
+
+    Scaffold(
+        topBar = {
+            TasksTopAppBar(
+                searchQuery = searchQuery,
+                onSearchQueryChange = { viewModel.setSearchQuery(it) }
+            )
+        },
+        floatingActionButton = {
+            ExtendedFloatingActionButton(
+                onClick = { /* TODO: Adicionar nova tarefa */ },
+                icon = { Icon(Icons.Default.Add, contentDescription = "Nova Tarefa") },
+                text = { Text("Nova Tarefa") },
+                containerColor = MaterialTheme.colorScheme.primary
+            )
+        }
+    ) { paddingValues ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(paddingValues)
+        ) {
+            // Cards de Estatísticas
+            TasksStatsCards(stats = tasksStats)
+
+            // Filtros
+            TasksFilterBar(
+                selectedFilter = selectedFilter,
+                onFilterSelected = { viewModel.setFilter(it) }
+            )
+
+            // Lista de Tarefas
+            Box(modifier = Modifier.fillMaxSize()) {
+                when (val state = uiState) {
+                    is UiState.Loading -> LoadingComponent()
+                    is UiState.Success -> TasksListComponent(
+                        tasks = viewModel.getFilteredTasks(),
+                        onTaskClick = { taskId ->
+                            viewModel.toggleTaskCompletion(taskId)
+                        }
+                    )
+                    is UiState.Error -> ErrorComponent(
+                        message = state.message,
+                        onRetry = { viewModel.retryLoading() }
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun TasksTopAppBar(
+    searchQuery: String,
+    onSearchQueryChange: (String) -> Unit
+) {
+    Column {
+        CenterAlignedTopAppBar(
+            title = {
+                Text(
+                    "TaskFlow",
+                    fontWeight = FontWeight.Bold,
+                    style = MaterialTheme.typography.headlineSmall
+                )
+            },
+            colors = TopAppBarDefaults.topAppBarColors(
+                containerColor = MaterialTheme.colorScheme.primary,
+                titleContentColor = MaterialTheme.colorScheme.onPrimary,
+                actionIconContentColor = MaterialTheme.colorScheme.onPrimary
+            ),
+            actions = {
+                IconButton(onClick = { /* TODO: Abrir filtros avançados */ }) {
+                    Icon(Icons.Default.FilterList, contentDescription = "Filtros")
+                }
+                IconButton(onClick = { /* TODO: Abrir configurações */ }) {
+                    Icon(Icons.Default.Settings, contentDescription = "Configurações")
+                }
+            }
+        )
+
+        // Barra de pesquisa
+        TextField(
+            value = searchQuery,
+            onValueChange = onSearchQueryChange,
+            placeholder = { Text("Pesquisar tarefas...") },
+            leadingIcon = {
+                Icon(Icons.Default.Search, contentDescription = "Pesquisar")
+            },
+            trailingIcon = {
+                if (searchQuery.isNotBlank()) {
+                    IconButton(onClick = { onSearchQueryChange("") }) {
+                        Icon(Icons.Default.Close, contentDescription = "Limpar")
+                    }
+                }
+            },
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            colors = TextFieldDefaults.colors(
+                unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant
+            ),
+            shape = RoundedCornerShape(16.dp)
+        )
+    }
+}
+
+@Composable
+fun TasksStatsCards(stats: Map<String, Int>) {
+    val statItems = listOf(
+        StatItem("Total", stats["total"] ?: 0, Icons.Default.List, MaterialTheme.colorScheme.primary),
+        StatItem("Pendentes", stats["pending"] ?: 0, Icons.Default.Schedule, MaterialTheme.colorScheme.error),
+        StatItem("Concluídas", stats["completed"] ?: 0, Icons.Default.CheckCircle, MaterialTheme.colorScheme.primary),
+        StatItem("Alta Prioridade", stats["highPriority"] ?: 0, Icons.Default.Flag, MaterialTheme.colorScheme.error)
+    )
+
+    LazyRow(
+        modifier = Modifier.padding(horizontal = 16.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        items(statItems) { stat ->
+            StatCard(statItem = stat)
+        }
+    }
+}
+
+@Composable
+fun StatCard(statItem: StatItem) {
+    Card(
+        modifier = Modifier.width(140.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = statItem.color.copy(alpha = 0.1f)
+        )
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Icon(
+                imageVector = statItem.icon,
+                contentDescription = null,
+                tint = statItem.color
+            )
+            Text(
+                text = statItem.value.toString(),
+                style = MaterialTheme.typography.headlineMedium,
+                fontWeight = FontWeight.Bold,
+                color = statItem.color
+            )
+            Text(
+                text = statItem.label,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
+@Composable
+fun TasksFilterBar(
+    selectedFilter: String,
+    onFilterSelected: (String) -> Unit
+) {
+    val filters = listOf("Todas", "Pendentes", "Concluídas", "Alta Prioridade")
+
+    ScrollableTabRow(
+        selectedTabIndex = filters.indexOf(selectedFilter),
+        containerColor = MaterialTheme.colorScheme.background,
+        edgePadding = 16.dp,
+        divider = {}
+    ) {
+        filters.forEach { filter ->
+            Tab(
+                selected = filter == selectedFilter,
+                onClick = { onFilterSelected(filter) },
+                text = {
+                    Text(
+                        text = filter,
+                        style = MaterialTheme.typography.labelMedium
+                    )
+                },
+                selectedContentColor = MaterialTheme.colorScheme.primary,
+                unselectedContentColor = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
+@Composable
+fun LoadingComponent() {
+    Box(
+        modifier = Modifier.fillMaxSize(),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            CircularProgressIndicator(
+                modifier = Modifier.size(48.dp),
+                strokeWidth = 3.dp
+            )
+            Text(
+                "Carregando tarefas...",
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
+@Composable
+fun TasksListComponent(
+    tasks: List<Task>,
+    onTaskClick: (Long) -> Unit
+) {
+    if (tasks.isEmpty()) {
+        EmptyTasksComponent()
+    } else {
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            items(tasks) { task ->
+                TaskItem(
+                    task = task,
+                    onTaskClick = { onTaskClick(task.id) }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun TaskItem(
+    task: Task,
+    onTaskClick: () -> Unit
+) {
+    Card(
+        onClick = onTaskClick,
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(
+            containerColor = if (task.isCompleted) {
+                MaterialTheme.colorScheme.surfaceVariant
+            } else {
+                MaterialTheme.colorScheme.surface
+            }
+        ),
+        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalAlignment = Alignment.Top,
+            horizontalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            // Checkbox circular
+            Box(
+                modifier = Modifier
+                    .size(24.dp)
+                    .aspectRatio(1f),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = if (task.isCompleted) {
+                        Icons.Default.CheckCircle
+                    } else {
+                        Icons.Default.RadioButtonUnchecked
+                    },
+                    contentDescription = if (task.isCompleted) "Concluída" else "Pendente",
+                    tint = if (task.isCompleted) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.outline
+                    },
+                    modifier = Modifier.size(24.dp)
+                )
+            }
+
+            // Conteúdo da tarefa
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    text = task.title,
+                    style = MaterialTheme.typography.bodyLarge,
+                    fontWeight = FontWeight.Medium,
+                    color = if (task.isCompleted) {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    } else {
+                        MaterialTheme.colorScheme.onSurface
+                    }
+                )
+                
+                if (task.description.isNotEmpty()) {
+                    Text(
+                        text = task.description,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2
+                    )
+                }
+
+                // Metadados
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    // Data e Hora
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            Icons.Default.Schedule,
+                            contentDescription = "Data",
+                            modifier = Modifier.size(16.dp),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(
+                            text = "${task.dueDate} • ${task.dueTime}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+
+                    // Categoria
+                    CategoryChip(category = task.category)
+
+                    // Prioridade
+                    PriorityChip(priority = task.priority)
+                }
+            }
+
+            // Ícone de prioridade
+            Icon(
+                imageVector = when (task.priority) {
+                    Priority.HIGH -> Icons.Default.Flag
+                    Priority.MEDIUM -> Icons.Default.OutlinedFlag
+                    Priority.LOW -> Icons.Default.OutlinedFlag
+                },
+                contentDescription = "Prioridade ${task.priority}",
+                tint = when (task.priority) {
+                    Priority.HIGH -> MaterialTheme.colorScheme.error
+                    Priority.MEDIUM -> MaterialTheme.colorScheme.primary
+                    Priority.LOW -> MaterialTheme.colorScheme.outline
+                },
+                modifier = Modifier.size(20.dp)
+            )
+        }
+    }
+}
+
+@Composable
+fun PriorityChip(priority: Priority) {
+    val (text, color) = when (priority) {
+        Priority.HIGH -> "Alta" to MaterialTheme.colorScheme.error
+        Priority.MEDIUM -> "Média" to MaterialTheme.colorScheme.primary
+        Priority.LOW -> "Baixa" to MaterialTheme.colorScheme.outline
+    }
+
+    Surface(
+        shape = MaterialTheme.shapes.small,
+        color = color.copy(alpha = 0.1f),
+        contentColor = color
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelSmall,
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+            fontWeight = FontWeight.Medium
+        )
+    }
+}
+
+@Composable
+fun CategoryChip(category: String) {
+    Surface(
+        shape = MaterialTheme.shapes.small,
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        contentColor = MaterialTheme.colorScheme.onSurfaceVariant
+    ) {
+        Text(
+            text = category,
+            style = MaterialTheme.typography.labelSmall,
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+        )
+    }
+}
+
+@Composable
+fun EmptyTasksComponent() {
+    Box(
+        modifier = Modifier.fillMaxSize(),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            Icon(
+                Icons.Default.Inbox,
+                contentDescription = "Sem tarefas",
+                modifier = Modifier.size(64.dp),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Text(
+                text = "Nenhuma tarefa encontrada",
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center
+            )
+            Text(
+                text = "Tente alterar os filtros ou criar uma nova tarefa",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center
+            )
+        }
+    }
+}
+
+@Composable
+fun ErrorComponent(
+    message: String,
+    onRetry: () -> Unit
+) {
+    Box(
+        modifier = Modifier.fillMaxSize(),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            Icon(
+                Icons.Default.ErrorOutline,
+                contentDescription = "Erro",
+                modifier = Modifier.size(64.dp),
+                tint = MaterialTheme.colorScheme.error
+            )
+            
+            Text(
+                text = "Ops! Algo deu errado",
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.Medium
+            )
+            
+            Text(
+                text = message,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center
+            )
+            
+            Button(
+                onClick = onRetry,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.primary
+                )
+            ) {
+                Icon(Icons.Default.Refresh, contentDescription = "Tentar novamente")
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("Tentar Novamente")
+            }
+        }
+    }
+}
+
+// ===== MODELOS AUXILIARES =====
+data class StatItem(
+    val label: String,
+    val value: Int,
+    val icon: androidx.compose.material.icons.Icons.Filled,
+    val color: androidx.compose.ui.graphics.Color
+)
+
+// ===== ACTIVITY PRINCIPAL =====
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContent {
+            MaterialTheme(
+                colorScheme = lightColorScheme(
+                    primary = androidx.compose.ui.graphics.Color(0xFF4361EE),
+                    secondary = androidx.compose.ui.graphics.Color(0xFF3A0CA3),
+                    error = androidx.compose.ui.graphics.Color(0xFFF72585)
+                )
+            ) {
+                Surface(
+                    modifier = Modifier.fillMaxSize(),
+                    color = MaterialTheme.colorScheme.background
+                ) {
+                    TasksScreen()
+                }
+            }
+        }
+    }
+}
+
+// ===== PREVIEWS =====
+@Preview(showBackground = true, showSystemUi = true)
+@Composable
+fun TasksScreenPreview() {
+    MaterialTheme {
+        TasksScreen()
+    }
+}
+
+@Preview(showBackground = true)
+@Composable
+fun TaskItemPreview() {
+    MaterialTheme {
+        TaskItem(
+            task = Task(
+                id = 1,
+                title = "Reunião importante com stakeholders",
+                description = "Discutir os próximos passos do projeto e alinhar expectativas com todos os envolvidos",
+                dueDate = "15 Out, 2023",
+                dueTime = "14:00",
+                priority = Priority.HIGH,
+                isCompleted = false,
+                category = "Trabalho"
+            ),
+            onTaskClick = {}
+        )
+    }
+}
+
+@Preview(showBackground = true)
+@Composable
+fun LoadingComponentPreview() {
+    MaterialTheme {
+        LoadingComponent()
+    }
+}
+
+@Preview(showBackground = true)
+@Composable
+fun EmptyTasksComponentPreview() {
+    MaterialTheme {
+        EmptyTasksComponent()
+    }
+}
